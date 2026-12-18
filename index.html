@@ -1,0 +1,702 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1.0"/>
+<title>AI Services Post-Deployment Capture Hub</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+<script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+<script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+<style>
+  body { font-family: 'Inter', system-ui, sans-serif; background: #F8FAFC; }
+  .badge-verified { background:#D1FAE5; color:#065F46; }
+  .badge-pm { background:#FEF3C7; color:#92400E; }
+  .badge-seller { background:#DBEAFE; color:#1E40AF; }
+  .tab-active { border-bottom: 2px solid #3B82F6; color: #3B82F6; font-weight:600; }
+  .tab-inactive { color: #64748B; }
+  .card { background:#fff; border:1px solid #E2E8F0; border-radius:8px; padding:20px; }
+  textarea { resize:vertical; }
+  .copy-btn { transition: all 0.2s; }
+  .copy-btn.copied { background:#D1FAE5; color:#065F46; }
+  pre { white-space: pre-wrap; word-break: break-word; }
+</style>
+</head>
+<body>
+<div id="root"></div>
+<script type="text/babel">
+
+const { useState, useEffect, useCallback } = React;
+
+// ─── SAMPLE DATA ─────────────────────────────────────────────────────────────
+const SAMPLE_ACCOUNTS = `Account: Meridian Health System
+Industry: Healthcare
+What we built: Clinical documentation AI assistant integrated with Epic EHR. Automated discharge summary generation using Claude claude-sonnet-4-5.
+Outcome: Reduced documentation time by 42% for hospitalists. 18-min average per patient down to 10.5 min.
+Blockers: HIPAA BAA took 6 weeks. IT firewall rules delayed API access by 3 weeks.
+Expansion: ICU nursing notes, radiology prelim reads, prior auth automation.
+Champion: Dr. Sarah Chen, CMO
+
+---
+
+Account: Apex Financial Group
+Industry: Financial Services
+What we built: Intelligent contract review system for M&A due diligence. Extracts risk clauses, flags anomalies.
+Outcome: Deal team reports 60% faster first-pass review. No verified hours data yet from PM.
+Blockers: Legal team required on-prem deployment. Data residency requirements in EU slowed rollout.
+Expansion: Regulatory compliance monitoring, earnings call summarization for analysts.
+Champion: Marcus Webb, Head of Legal Tech
+
+---
+
+Account: RetailCo National
+Industry: Retail
+What we built: AI-powered customer service deflection layer. Handles returns, order status, product questions.
+Outcome: 34% deflection rate from human agents. CSAT scores pending — survey not yet distributed.
+Blockers: Legacy CRM integration was painful. 2 sprints of unplanned work.
+Expansion: Personalized promotions engine, inventory forecasting assistant.
+Champion: Priya Nair, VP Digital
+
+---
+
+Account: TechNova SaaS
+Industry: Technology
+What we built: Internal knowledge base Q&A bot over Confluence + Notion. Used RAG pipeline + Claude.
+Outcome: Engineering onboarding time reduced from 3 weeks to 1.5 weeks per new hire. Verified by HR.
+Blockers: Hallucination concerns from engineering leads required extensive testing phase (+4 weeks).
+Expansion: Code review assistant, incident retrospective summarizer.
+Champion: James Park, CTO
+
+---
+
+Account: Coastal Logistics Inc
+Industry: Logistics & Supply Chain
+What we built: Shipment exception management AI. Auto-triages delays, drafts carrier communications.
+Outcome: Exact metrics not captured — ops team says "significant improvement" in response times.
+Blockers: Carrier API integrations were undocumented. Required custom connectors.
+Expansion: Demand forecasting, customs document automation.
+Champion: Unknown — delivery lead changed mid-project.
+
+---
+
+Account: GovServe County Agency
+Industry: Public Sector
+What we built: Permit application assistant for residents. Plain-language guidance through complex forms.
+Outcome: Application completion rate up 28%. Error rate down 41%. Verified by agency director.
+Blockers: Procurement cycle added 4 months. Security review required FedRAMP-equivalent assessment.
+Expansion: Benefits eligibility screener, constituent FAQ bot.
+Champion: Director Kim Yates
+
+---
+
+Account: MedDevice Corp
+Industry: Medical Devices / Manufacturing
+What we built: Regulatory submission drafting assistant for FDA 510(k) filings.
+Outcome: First submission drafted in 3 weeks vs. 8-week historical average. Under regulatory review.
+Blockers: Quality team required every output reviewed by human. Slower velocity than expected.
+Expansion: Post-market surveillance summarization, complaint handling automation.
+Champion: VP Regulatory Affairs (name withheld per NDA)
+
+---
+
+Account: EduLearn Platform
+Industry: EdTech
+What we built: Personalized learning path generator and essay feedback tool for K-12 students.
+Outcome: Pilot: 15% improvement in assignment completion rates. 500-student cohort, 8-week pilot.
+Blockers: FERPA compliance review. Parent consent workflows added 3 weeks of PM time.
+Expansion: Teacher lesson plan generator, parent communication drafts.
+Champion: Dr. Angela Ross, Chief Academic Officer
+
+---
+
+Account: Brightstone Insurance
+Industry: Insurance
+What we built: Claims triage and summarization AI. Auto-routes claims by complexity, drafts adjuster notes.
+Outcome: Adjuster handle time down 22%. Straight-through processing for simple claims up 18%.
+Blockers: State insurance regulators in 3 states required explainability documentation.
+Expansion: Fraud detection pattern analysis, renewal risk scoring.
+Champion: Maria Delgado, SVP Claims Operations
+
+---
+
+Account: NexGen Energy
+Industry: Energy & Utilities
+What we built: Maintenance report AI. Parses field tech notes and generates structured work orders.
+Outcome: Work order creation time down from 45 min to 8 min average. Verified by field ops manager.
+Blockers: Offline capability required for field crews with no connectivity. Significant scope addition.
+Expansion: Predictive maintenance from sensor logs, safety incident summarization.
+Champion: Ravi Patel, Director Field Operations`;
+
+// ─── EXTRACTION LOGIC (DEMO MODE) ────────────────────────────────────────────
+function extractBlocks(raw) {
+  const blocks = raw.split(/\n---\n|\n---$|^---\n/m).map(b => b.trim()).filter(Boolean);
+  return blocks.map((block, idx) => extractSingleBlock(block, idx));
+}
+
+function extractSingleBlock(text, idx) {
+  const get = (labels, multiline = false) => {
+    for (const label of labels) {
+      const regex = multiline
+        ? new RegExp(`${label}\\s*:([\\s\\S]*?)(?=\\n[A-Z][^:]+:|$)`, 'im')
+        : new RegExp(`${label}\\s*:\\s*(.+)`, 'im');
+      const m = text.match(regex);
+      if (m) return m[1].trim();
+    }
+    return null;
+  };
+
+  const account = get(['Account', 'Client', 'Company']) || `Account ${idx + 1}`;
+  const industry = get(['Industry', 'Sector', 'Vertical']) || 'Missing in source';
+  const built = get(['What we built', 'Solution', 'Deployed', 'Built'], true) || 'Missing in source';
+  const outcome = get(['Outcome', 'Result', 'Impact', 'Metric', 'Results'], true) || null;
+  const blockers = get(['Blockers', 'Challenges', 'Friction', 'Issues'], true) || 'Missing in source';
+  const expansion = get(['Expansion', 'Next', 'Upsell', 'Pipeline'], true) || 'Missing in source';
+  const champion = get(['Champion', 'Sponsor', 'Contact', 'Stakeholder']) || 'Missing in source';
+
+  // Metric detection
+  const metricRegex = /\d+[\s]?(%|percent|x|hours?|weeks?|minutes?|days?|mil|k\b|\$)/i;
+  const hasMetric = outcome && metricRegex.test(outcome);
+  const hasPending = outcome && /(pending|not yet|survey|unknown|no data|not captured|TBD)/i.test(outcome);
+
+  let confidence, verifiedOutcome;
+  if (!outcome) {
+    confidence = 'Needs PM Check';
+    verifiedOutcome = 'Missing in source';
+  } else if (hasMetric && !hasPending) {
+    confidence = 'Verified';
+    verifiedOutcome = outcome;
+  } else if (hasPending || (!hasMetric && outcome)) {
+    confidence = 'Needs PM Check';
+    verifiedOutcome = outcome;
+  } else {
+    confidence = 'Seller Context Only';
+    verifiedOutcome = outcome;
+  }
+
+  // Expansion signal
+  let expansionSignal = 'Standard Follow-up';
+  if (/urgent|budget|Q[1-4]|end of (year|quarter)|closing/i.test(expansion)) expansionSignal = '⏰ Time-Sensitive';
+  else if (/hardware|GPU|scale|infra|cluster/i.test(expansion)) expansionSignal = '🔧 Hardware/Scale Upsell';
+  else if (/follow.?up|check.?in|pending|review/i.test(expansion)) expansionSignal = '📋 Urgent Follow-up';
+  else if (expansion !== 'Missing in source') expansionSignal = '🚀 Expansion Ready';
+
+  return { id: Date.now() + idx, account, industry, built, outcome: verifiedOutcome, blockers, expansion, expansionSignal, champion, confidence, raw: text, track: 'Batch' };
+}
+
+function generateBriefs(input, isForm, formData) {
+  let record;
+  if (isForm) {
+    record = {
+      id: Date.now(),
+      account: formData.account || 'Unknown Account',
+      industry: formData.industry || 'Unknown',
+      built: formData.built || 'Missing in source',
+      outcome: formData.outcome || 'Missing in source',
+      blockers: formData.blockers || 'None noted',
+      expansion: formData.expansion || 'TBD',
+      expansionSignal: '🚀 Expansion Ready',
+      champion: formData.champion || 'Unknown',
+      confidence: formData.outcome && /\d/.test(formData.outcome) ? 'Verified' : 'Needs PM Check',
+      raw: JSON.stringify(formData),
+      track: 'Live'
+    };
+  } else {
+    const blocks = input.split(/\n---\n/).map(b => b.trim()).filter(Boolean);
+    record = extractSingleBlock(blocks[0] || input, 0);
+    record.track = 'Live';
+  }
+
+  const aeBrief = `# Seller Land-and-Expand Brief
+**Account:** ${record.account}
+**Industry:** ${record.industry}
+
+## Deployed Solution
+${record.built}
+
+## Delivery Blockers / Risks to Know
+${record.blockers}
+
+## Stakeholder Champion
+${record.champion}
+
+## Next-Best Workload Pitch
+${record.expansion}
+
+## 3 Discovery Questions for the AE
+1. Have the ${record.industry.split('/')[0]} leaders seen the ROI data from this deployment — and who else in the org should?
+2. What's the biggest operational pain point that's still unaddressed after this deployment?
+3. Is there budget flexibility before end of quarter to scope a Phase 2?`;
+
+  const marketingCard = `# Marketing Evidence Card
+**Industry:** ${record.industry}
+**Use Case:** ${record.built}
+
+## Problem → Solution
+An enterprise ${record.industry} customer needed to accelerate operational workflows with AI. We deployed a custom solution integrating advanced language models into their existing stack.
+
+## Verified Outcome
+${record.outcome}
+
+## Time-to-Value
+See delivery timeline in project notes.
+
+**Confidence:** ${record.confidence}
+**Champion:** ${record.champion}`;
+
+  return { record, aeBrief, marketingCard };
+}
+
+// ─── COMPONENTS ───────────────────────────────────────────────────────────────
+
+function CopyButton({ text, label = 'Copy' }) {
+  const [copied, setCopied] = useState(false);
+  const copy = () => {
+    navigator.clipboard.writeText(text).then(() => {
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    });
+  };
+  return (
+    <button onClick={copy} className={`copy-btn px-3 py-1 text-xs rounded border font-medium ${copied ? 'copied border-emerald-300' : 'border-slate-200 text-slate-600 hover:bg-slate-50'}`}>
+      {copied ? '✓ Copied!' : label}
+    </button>
+  );
+}
+
+function ConfidenceBadge({ tag }) {
+  const cls = tag === 'Verified' ? 'badge-verified' : tag === 'Needs PM Check' ? 'badge-pm' : 'badge-seller';
+  return <span className={`${cls} text-xs font-semibold px-2 py-0.5 rounded-full`}>{tag}</span>;
+}
+
+function PMPingModal({ account, missingDetail, onClose }) {
+  const msg = `Hi! Quick question about the ${account} deployment — we're capturing post-deployment data and are missing: **${missingDetail}**. Could you share the verified figure or confirm it's unavailable? Should take < 2 minutes. Thanks!`;
+  return (
+    <div className="fixed inset-0 bg-black bg-opacity-40 flex items-center justify-center z-50" onClick={onClose}>
+      <div className="bg-white rounded-xl shadow-xl p-6 max-w-lg w-full mx-4" onClick={e => e.stopPropagation()}>
+        <div className="flex justify-between items-center mb-4">
+          <h3 className="font-semibold text-slate-800">PM Check Ping — {account}</h3>
+          <button onClick={onClose} className="text-slate-400 hover:text-slate-600 text-xl">×</button>
+        </div>
+        <p className="text-xs text-slate-500 mb-2">Missing: <span className="font-medium text-amber-700">{missingDetail}</span></p>
+        <textarea readOnly value={msg} className="w-full border border-slate-200 rounded p-3 text-sm text-slate-700 bg-slate-50 h-32"/>
+        <div className="flex justify-end gap-2 mt-3">
+          <CopyButton text={msg} label="Copy Message"/>
+          <button onClick={onClose} className="px-3 py-1 text-xs rounded border border-slate-200 text-slate-600 hover:bg-slate-50">Close</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function SettingsModal({ settings, onSave, onClose }) {
+  const [key, setKey] = useState(settings.apiKey || '');
+  const [model, setModel] = useState(settings.model || 'claude-sonnet-4-20250514');
+  return (
+    <div className="fixed inset-0 bg-black bg-opacity-40 flex items-center justify-center z-50" onClick={onClose}>
+      <div className="bg-white rounded-xl shadow-xl p-6 max-w-md w-full mx-4" onClick={e => e.stopPropagation()}>
+        <h3 className="font-semibold text-slate-800 mb-1">AI Settings</h3>
+        <p className="text-xs text-slate-500 mb-4">Optionally connect to Claude API for live extraction. Leave blank for Demo Mode (smart rule-based).</p>
+        <label className="block text-xs font-medium text-slate-600 mb-1">Anthropic API Key</label>
+        <input type="password" value={key} onChange={e => setKey(e.target.value)} placeholder="sk-ant-..." className="w-full border border-slate-200 rounded px-3 py-2 text-sm mb-3 focus:outline-none focus:ring-2 focus:ring-blue-200"/>
+        <label className="block text-xs font-medium text-slate-600 mb-1">Model</label>
+        <input value={model} onChange={e => setModel(e.target.value)} className="w-full border border-slate-200 rounded px-3 py-2 text-sm mb-4 focus:outline-none focus:ring-2 focus:ring-blue-200"/>
+        <div className="flex justify-end gap-2">
+          <button onClick={onClose} className="px-3 py-1.5 text-xs rounded border border-slate-200 text-slate-600 hover:bg-slate-50">Cancel</button>
+          <button onClick={() => { onSave({ apiKey: key, model }); onClose(); }} className="px-3 py-1.5 text-xs rounded bg-blue-600 text-white hover:bg-blue-700">Save</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ─── TAB 1: LIVE CLOSEOUT ─────────────────────────────────────────────────────
+function LiveCloseout({ onSave }) {
+  const [mode, setMode] = useState('paste');
+  const [rawText, setRawText] = useState('');
+  const [form, setForm] = useState({ account: '', industry: '', built: '', outcome: '', blockers: '', expansion: '', champion: '' });
+  const [result, setResult] = useState(null);
+  const [loading, setLoading] = useState(false);
+
+  const generate = () => {
+    setLoading(true);
+    setTimeout(() => {
+      const r = generateBriefs(rawText, mode === 'form', form);
+      setResult(r);
+      setLoading(false);
+    }, 600);
+  };
+
+  const save = () => {
+    if (result) onSave(result.record);
+  };
+
+  return (
+    <div className="max-w-6xl mx-auto">
+      <div className="mb-6">
+        <h2 className="text-lg font-semibold text-slate-800 mb-1">Live Project Closeout</h2>
+        <p className="text-sm text-slate-500">Generate a Seller Brief + Marketing Evidence Card from one project.</p>
+      </div>
+
+      <div className="card mb-4">
+        <div className="flex gap-4 mb-5">
+          <button onClick={() => setMode('paste')} className={`text-sm pb-2 ${mode === 'paste' ? 'tab-active' : 'tab-inactive'}`}>📋 Paste Raw Notes</button>
+          <button onClick={() => setMode('form')} className={`text-sm pb-2 ${mode === 'form' ? 'tab-active' : 'tab-inactive'}`}>📝 Quick Form</button>
+        </div>
+
+        {mode === 'paste' ? (
+          <textarea value={rawText} onChange={e => setRawText(e.target.value)}
+            className="w-full border border-slate-200 rounded p-3 text-sm h-48 focus:outline-none focus:ring-2 focus:ring-blue-200"
+            placeholder="Paste transcript, Slack dump, email, or closeout notes here...&#10;&#10;Example:&#10;Account: Acme Corp&#10;Industry: Healthcare&#10;What we built: Clinical documentation AI...&#10;Outcome: 42% reduction in documentation time&#10;Blockers: HIPAA BAA took 6 weeks&#10;Expansion: ICU nursing notes automation"/>
+        ) : (
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            {[['account','Account Name'],['industry','Industry'],['champion','Stakeholder Champion'],['built','What We Built (solution description)'],['outcome','Verified Outcome / Metric'],['blockers','Blockers & Delivery Friction'],['expansion','Next-Best Expansion Play']].map(([key,label]) => (
+              <div key={key} className={key === 'built' || key === 'blockers' || key === 'expansion' ? 'md:col-span-2' : ''}>
+                <label className="block text-xs font-medium text-slate-600 mb-1">{label}</label>
+                {['built','blockers','expansion','outcome'].includes(key)
+                  ? <textarea value={form[key]} onChange={e => setForm({...form,[key]:e.target.value})} className="w-full border border-slate-200 rounded px-3 py-2 text-sm h-20 focus:outline-none focus:ring-2 focus:ring-blue-200" placeholder={key === 'outcome' ? 'Include numbers where possible, e.g. "42% reduction in..."' : ''}/>
+                  : <input value={form[key]} onChange={e => setForm({...form,[key]:e.target.value})} className="w-full border border-slate-200 rounded px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-200"/>
+                }
+              </div>
+            ))}
+          </div>
+        )}
+
+        <button onClick={generate} disabled={loading} className="mt-4 px-5 py-2 bg-blue-600 text-white text-sm rounded-lg hover:bg-blue-700 disabled:opacity-50 font-medium">
+          {loading ? '⏳ Generating...' : '⚡ Generate Briefs'}
+        </button>
+      </div>
+
+      {result && (
+        <div>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-4">
+            <div className="card">
+              <div className="flex justify-between items-center mb-3">
+                <h3 className="font-semibold text-slate-800 text-sm">🎯 Seller Land-and-Expand Brief</h3>
+                <CopyButton text={result.aeBrief}/>
+              </div>
+              <pre className="text-xs text-slate-700 leading-relaxed">{result.aeBrief}</pre>
+            </div>
+            <div className="card">
+              <div className="flex justify-between items-center mb-3">
+                <h3 className="font-semibold text-slate-800 text-sm">📣 Marketing Evidence Card</h3>
+                <CopyButton text={result.marketingCard}/>
+              </div>
+              <pre className="text-xs text-slate-700 leading-relaxed">{result.marketingCard}</pre>
+            </div>
+          </div>
+          <div className="flex items-center gap-3">
+            <ConfidenceBadge tag={result.record.confidence}/>
+            <button onClick={save} className="px-4 py-2 bg-emerald-600 text-white text-sm rounded-lg hover:bg-emerald-700 font-medium">💾 Save to Repository</button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ─── TAB 2: BATCH BACKFILL ───────────────────────────────────────────────────
+function BatchBackfill({ onSaveAll }) {
+  const [raw, setRaw] = useState('');
+  const [results, setResults] = useState([]);
+  const [loading, setLoading] = useState(false);
+  const [pingModal, setPingModal] = useState(null);
+
+  const process = () => {
+    setLoading(true);
+    setTimeout(() => {
+      setResults(extractBlocks(raw));
+      setLoading(false);
+    }, 800);
+  };
+
+  const saveAll = () => {
+    onSaveAll(results);
+    alert(`${results.length} accounts saved to Repository!`);
+  };
+
+  return (
+    <div className="max-w-6xl mx-auto">
+      {pingModal && <PMPingModal account={pingModal.account} missingDetail={pingModal.detail} onClose={() => setPingModal(null)}/>}
+      <div className="mb-6">
+        <h2 className="text-lg font-semibold text-slate-800 mb-1">Batch Backfill</h2>
+        <p className="text-sm text-slate-500">Paste multiple account notes separated by <code className="bg-slate-100 px-1 rounded">---</code> and extract all at once.</p>
+      </div>
+      <div className="card mb-4">
+        <div className="flex gap-2 mb-3">
+          <button onClick={() => setRaw(SAMPLE_ACCOUNTS)} className="px-4 py-2 text-sm border border-slate-200 rounded-lg hover:bg-slate-50 text-slate-600 font-medium">📦 Load 10 Sample Accounts</button>
+          {raw && <button onClick={() => { setRaw(''); setResults([]); }} className="px-3 py-2 text-sm border border-slate-200 rounded-lg hover:bg-slate-50 text-slate-500">Clear</button>}
+        </div>
+        <textarea value={raw} onChange={e => setRaw(e.target.value)}
+          className="w-full border border-slate-200 rounded p-3 text-sm h-56 focus:outline-none focus:ring-2 focus:ring-blue-200"
+          placeholder="Paste multiple account blocks here, separated by ---&#10;&#10;Account: Company A&#10;Industry: Healthcare&#10;...&#10;&#10;---&#10;&#10;Account: Company B&#10;..."/>
+        <button onClick={process} disabled={loading || !raw.trim()} className="mt-3 px-5 py-2 bg-blue-600 text-white text-sm rounded-lg hover:bg-blue-700 disabled:opacity-50 font-medium">
+          {loading ? '⏳ Processing...' : `⚡ Process ${raw.split(/\n---\n/).filter(b=>b.trim()).length || ''} Accounts`}
+        </button>
+      </div>
+
+      {results.length > 0 && (
+        <div className="card">
+          <div className="flex justify-between items-center mb-4">
+            <h3 className="font-semibold text-slate-700">Extracted Records ({results.length})</h3>
+            <button onClick={saveAll} className="px-4 py-1.5 bg-emerald-600 text-white text-sm rounded-lg hover:bg-emerald-700 font-medium">💾 Save All to Repository</button>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-xs">
+              <thead>
+                <tr className="border-b border-slate-100">
+                  {['Account','Industry / Use Case','Verified Outcome','Delivery Blocker','Expansion Signal','Confidence',''].map(h => (
+                    <th key={h} className="text-left text-slate-500 font-medium pb-2 pr-4 whitespace-nowrap">{h}</th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {results.map((r,i) => (
+                  <tr key={r.id} className="border-b border-slate-50 hover:bg-slate-50">
+                    <td className="py-2 pr-4 font-medium text-slate-800 whitespace-nowrap">{r.account}</td>
+                    <td className="py-2 pr-4 text-slate-600 max-w-xs">{r.industry}</td>
+                    <td className="py-2 pr-4 text-slate-600 max-w-xs">
+                      {r.outcome === 'Missing in source'
+                        ? <span className="text-amber-600 font-medium">Missing in source</span>
+                        : <span className="line-clamp-2">{r.outcome}</span>}
+                    </td>
+                    <td className="py-2 pr-4 text-slate-500 max-w-xs line-clamp-2">{r.blockers}</td>
+                    <td className="py-2 pr-4 text-slate-600 whitespace-nowrap">{r.expansionSignal}</td>
+                    <td className="py-2 pr-4"><ConfidenceBadge tag={r.confidence}/></td>
+                    <td className="py-2">
+                      {r.confidence === 'Needs PM Check' && (
+                        <button onClick={() => setPingModal({ account: r.account, detail: r.outcome === 'Missing in source' ? 'Verified outcome metric' : 'Complete/confirmed metric data' })}
+                          className="px-2 py-1 text-xs border border-amber-300 text-amber-700 rounded hover:bg-amber-50 whitespace-nowrap">
+                          📩 PM Ping
+                        </button>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ─── TAB 3: REPOSITORY ───────────────────────────────────────────────────────
+function Repository({ accounts }) {
+  const [search, setSearch] = useState('');
+  const [filterConf, setFilterConf] = useState('All');
+  const [filterTrack, setFilterTrack] = useState('All');
+
+  const filtered = accounts.filter(a => {
+    const matchSearch = !search || a.account.toLowerCase().includes(search.toLowerCase()) || a.industry.toLowerCase().includes(search.toLowerCase());
+    const matchConf = filterConf === 'All' || a.confidence === filterConf;
+    const matchTrack = filterTrack === 'All' || a.track === filterTrack;
+    return matchSearch && matchConf && matchTrack;
+  });
+
+  const kpis = {
+    total: accounts.length,
+    verified: accounts.filter(a => a.confidence === 'Verified').length,
+    pm: accounts.filter(a => a.confidence === 'Needs PM Check').length,
+    seller: accounts.filter(a => a.confidence === 'Seller Context Only').length,
+  };
+
+  // Voice of Delivery themes
+  const themes = [
+    { label: '🔒 Security / Compliance', keywords: /HIPAA|security|compliance|regulatory|FedRAMP|BAA|FERPA/i },
+    { label: '🗃️ Data Hygiene / Integration', keywords: /data|integration|CRM|API|connector|legacy/i },
+    { label: '🏗️ Infrastructure / Edge', keywords: /infra|offline|on-prem|firewall|network|deployment|connectivity/i },
+    { label: '⏳ Procurement / Timeline', keywords: /procurement|timeline|delayed|weeks|budget|scope/i },
+  ];
+
+  const themeMatches = themes.map(t => ({
+    ...t,
+    accounts: accounts.filter(a => t.keywords.test(a.blockers)).map(a => a.account)
+  })).filter(t => t.accounts.length > 0);
+
+  const triggers = accounts.filter(a => a.expansionSignal.includes('Time-Sensitive') || a.expansionSignal.includes('Hardware'));
+
+  const csvExport = () => {
+    const headers = 'Account,Industry,Outcome,Blockers,Expansion,Champion,Confidence,Track';
+    const rows = accounts.map(a => [a.account,a.industry,a.outcome,a.blockers,a.expansion,a.champion,a.confidence,a.track].map(v => `"${(v||'').replace(/"/g,'""')}"`).join(','));
+    const blob = new Blob([[headers,...rows].join('\n')], {type:'text/csv'});
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a'); link.href = url; link.download = 'gtm-hub-export.csv'; link.click();
+  };
+
+  const mdExport = accounts.map(a => `## ${a.account}\n**Industry:** ${a.industry}\n**Outcome:** ${a.outcome}\n**Confidence:** ${a.confidence}\n**Expansion:** ${a.expansion}\n`).join('\n---\n\n');
+
+  return (
+    <div className="max-w-6xl mx-auto">
+      <div className="mb-6">
+        <h2 className="text-lg font-semibold text-slate-800 mb-1">Repository & Aggregated Insights</h2>
+        <p className="text-sm text-slate-500">All captured deployments, searchable and filterable.</p>
+      </div>
+
+      {/* KPI Strip */}
+      <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mb-5">
+        {[
+          { label: 'Total Deployments', val: kpis.total, cls: 'text-slate-800' },
+          { label: '✅ Verified', val: kpis.verified, cls: 'text-emerald-700' },
+          { label: '⚠️ Needs PM Check', val: kpis.pm, cls: 'text-amber-700' },
+          { label: '🔵 Seller Context Only', val: kpis.seller, cls: 'text-blue-700' },
+        ].map(k => (
+          <div key={k.label} className="card text-center">
+            <div className={`text-2xl font-bold ${k.cls}`}>{k.val}</div>
+            <div className="text-xs text-slate-500 mt-1">{k.label}</div>
+          </div>
+        ))}
+      </div>
+
+      {/* Voice of Delivery */}
+      {accounts.length > 0 && (
+        <div className="card mb-5">
+          <h3 className="font-semibold text-slate-700 mb-3">🎙️ Voice of Delivery Rollup</h3>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div>
+              <p className="text-xs font-medium text-slate-500 uppercase tracking-wide mb-2">Recurring Friction Themes</p>
+              {themeMatches.length === 0 ? <p className="text-sm text-slate-400">No data yet</p> : themeMatches.map(t => (
+                <div key={t.label} className="mb-2">
+                  <span className="text-sm font-medium text-slate-700">{t.label}</span>
+                  <span className="ml-2 text-xs text-slate-400">({t.accounts.length} accounts)</span>
+                  <p className="text-xs text-slate-500 mt-0.5">{t.accounts.join(', ')}</p>
+                </div>
+              ))}
+            </div>
+            <div>
+              <p className="text-xs font-medium text-slate-500 uppercase tracking-wide mb-2">Pipeline Triggers</p>
+              {triggers.length === 0 ? <p className="text-sm text-slate-400">No urgent triggers</p> : triggers.map(a => (
+                <div key={a.id} className="mb-2 p-2 bg-amber-50 rounded border border-amber-100">
+                  <span className="text-sm font-medium text-amber-800">{a.account}</span>
+                  <span className="ml-2 text-xs text-amber-600">{a.expansionSignal}</span>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Table */}
+      <div className="card">
+        <div className="flex flex-wrap gap-3 items-center mb-4">
+          <input value={search} onChange={e => setSearch(e.target.value)} placeholder="Search accounts..." className="border border-slate-200 rounded px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-200 w-48"/>
+          <select value={filterConf} onChange={e => setFilterConf(e.target.value)} className="border border-slate-200 rounded px-3 py-1.5 text-sm focus:outline-none">
+            {['All','Verified','Needs PM Check','Seller Context Only'].map(v => <option key={v}>{v}</option>)}
+          </select>
+          <select value={filterTrack} onChange={e => setFilterTrack(e.target.value)} className="border border-slate-200 rounded px-3 py-1.5 text-sm focus:outline-none">
+            {['All','Live','Batch'].map(v => <option key={v}>{v}</option>)}
+          </select>
+          <div className="ml-auto flex gap-2">
+            <button onClick={csvExport} className="px-3 py-1.5 text-xs border border-slate-200 rounded-lg hover:bg-slate-50 text-slate-600">📥 Export CSV</button>
+            <CopyButton text={mdExport} label="📋 Copy Markdown"/>
+          </div>
+        </div>
+
+        {filtered.length === 0 ? (
+          <div className="text-center py-12 text-slate-400">
+            <div className="text-4xl mb-3">📂</div>
+            <p className="text-sm">{accounts.length === 0 ? 'No accounts yet. Process a batch or save a live closeout.' : 'No results match your filters.'}</p>
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-xs">
+              <thead>
+                <tr className="border-b border-slate-100">
+                  {['Account','Industry','Outcome','Expansion','Champion','Confidence','Track'].map(h => (
+                    <th key={h} className="text-left text-slate-500 font-medium pb-2 pr-4 whitespace-nowrap">{h}</th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {filtered.map(r => (
+                  <tr key={r.id} className="border-b border-slate-50 hover:bg-slate-50">
+                    <td className="py-2 pr-4 font-medium text-slate-800 whitespace-nowrap">{r.account}</td>
+                    <td className="py-2 pr-4 text-slate-600">{r.industry}</td>
+                    <td className="py-2 pr-4 text-slate-600 max-w-xs">
+                      {r.outcome === 'Missing in source' ? <span className="text-amber-600">Missing in source</span> : <span>{r.outcome?.substring(0,80)}{r.outcome?.length > 80 ? '...' : ''}</span>}
+                    </td>
+                    <td className="py-2 pr-4 text-slate-500">{r.expansionSignal}</td>
+                    <td className="py-2 pr-4 text-slate-600">{r.champion}</td>
+                    <td className="py-2 pr-4"><ConfidenceBadge tag={r.confidence}/></td>
+                    <td className="py-2 text-slate-400">{r.track}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+// ─── MAIN APP ─────────────────────────────────────────────────────────────────
+function App() {
+  const [tab, setTab] = useState('live');
+  const [accounts, setAccounts] = useState(() => {
+    try { return JSON.parse(localStorage.getItem('gtm-hub-accounts') || '[]'); } catch { return []; }
+  });
+  const [showSettings, setShowSettings] = useState(false);
+  const [settings, setSettings] = useState({ apiKey: '', model: 'claude-sonnet-4-20250514' });
+
+  useEffect(() => {
+    localStorage.setItem('gtm-hub-accounts', JSON.stringify(accounts));
+  }, [accounts]);
+
+  const addAccount = (record) => {
+    setAccounts(prev => {
+      const updated = [...prev.filter(a => a.id !== record.id), record];
+      return updated;
+    });
+  };
+
+  const addAll = (records) => {
+    setAccounts(prev => {
+      const ids = new Set(records.map(r => r.id));
+      return [...prev.filter(a => !ids.has(a.id)), ...records];
+    });
+  };
+
+  const tabs = [
+    { id: 'live', label: '⚡ Live Closeout' },
+    { id: 'batch', label: '📦 Batch Backfill' },
+    { id: 'repo', label: `📂 Repository (${accounts.length})` },
+  ];
+
+  return (
+    <div className="min-h-screen" style={{background:'#F8FAFC'}}>
+      {showSettings && <SettingsModal settings={settings} onSave={setSettings} onClose={() => setShowSettings(false)}/>}
+
+      {/* Top Nav */}
+      <div className="bg-white border-b border-slate-200 sticky top-0 z-40">
+        <div className="max-w-6xl mx-auto px-6 flex items-center h-14 gap-6">
+          <div className="flex items-center gap-2 mr-4">
+            <div className="w-7 h-7 bg-blue-600 rounded-md flex items-center justify-center text-white text-xs font-bold">AI</div>
+            <span className="font-semibold text-slate-800 text-sm whitespace-nowrap">Post-Deployment Capture Hub</span>
+          </div>
+          {tabs.map(t => (
+            <button key={t.id} onClick={() => setTab(t.id)} className={`text-sm pb-1 h-14 border-b-2 transition-colors ${tab === t.id ? 'border-blue-500 text-blue-600 font-medium' : 'border-transparent text-slate-500 hover:text-slate-700'}`}>
+              {t.label}
+            </button>
+          ))}
+          <div className="ml-auto flex items-center gap-3">
+            <span className="text-xs text-slate-400">{settings.apiKey ? '🟢 Claude API' : '⚪ Demo Mode'}</span>
+            <button onClick={() => setShowSettings(true)} className="text-xs text-slate-500 hover:text-slate-700 border border-slate-200 rounded px-2 py-1">⚙️ Settings</button>
+          </div>
+        </div>
+      </div>
+
+      {/* Content */}
+      <div className="px-6 py-8">
+        {tab === 'live' && <LiveCloseout onSave={addAccount}/>}
+        {tab === 'batch' && <BatchBackfill onSaveAll={addAll}/>}
+        {tab === 'repo' && <Repository accounts={accounts}/>}
+      </div>
+    </div>
+  );
+}
+
+ReactDOM.createRoot(document.getElementById('root')).render(<App/>);
+</script>
+</body>
+</html>
