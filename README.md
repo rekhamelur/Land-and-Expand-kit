@@ -1,5 +1,6 @@
-# 🚀 Land-and-Expand Kit
-### AI Services Post-Deployment Capture Hub
+# Land-and-Expand Kit
+
+**Turn finished deployments into customer success stories and expansion insights.**
 
 A clean, modern single-page web app that helps enterprise AI delivery teams capture post-deployment intelligence — fast. Built for GTM leads and delivery managers who have messy closeout notes and no time for long CRM forms.
 
